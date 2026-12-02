@@ -1,9 +1,8 @@
 # pages/4_Scam_Detector.py - rule checks + LIVE link checks (real destination, certificate, domain age, VirusTotal)
-import re
 from urllib.parse import urlparse
 import streamlit as st
 from theme import apply_theme
-from scam_rules import analyze, analyze_url, registered_domain
+from scam_rules import analyze, analyze_url, registered_domain, extract_urls
 from link_check import follow, domain_age_days, virustotal
 
 st.set_page_config(page_title="Scam Detector | Campus Mate", page_icon="🛡️", layout="wide")
@@ -20,14 +19,16 @@ def vt_key():
 text = st.text_area("Paste here", height=200,
                     placeholder="Congratulations! You are selected. Pay a registration fee at http://...")
 
+key = vt_key()   # above the button, so the sidebar box is always visible
+
 if st.button("Check now") and text.strip():
     score, level, reasons = analyze(text)               # step 1: warning-sign rules on the text and links
-    urls = re.findall(r"(?:https?://|www\.)[^\s<>\"']+", text)[:3]
-    key, extra, threat = vt_key(), 0, False
+    urls = extract_urls(text)[:3]                       # links with or without http / www
+    extra, threat = 0, False
     cards = []
 
     for u in urls:                                       # step 2: live checks on each link
-        url = u if u.startswith("http") else "http://" + u
+        url = u if u.lower().startswith("http") else "http://" + u
         lines = []
         with st.spinner(f"Checking {url} ..."):
             trace = follow(url)
@@ -43,7 +44,9 @@ if st.button("Check now") and text.strip():
                 if registered_domain(host) != registered_domain(urlparse(url).hostname or ""):
                     extra += 10
                     reasons.append(f"The link hides where it goes. It really leads to {host}.")
-                    reasons += [why for _, why in analyze_url(final)]   # check the real destination with the rules too
+                    for pts, why in analyze_url(final):   # check the real destination with the rules too, and count the points
+                        extra += pts
+                        reasons.append(why)
             if not trace["ssl_ok"]:
                 lines.append("🔒 Certificate: **invalid**")
                 extra += 25
@@ -68,7 +71,7 @@ if st.button("Check now") and text.strip():
                 if vt.get("error"):
                     lines.append(f"🧪 VirusTotal: {vt['error']}")
                 elif vt.get("submitted"):
-                    lines.append("🧪 VirusTotal: first time seen. It was sent for scanning, so check again in a minute.")
+                    lines.append("🧪 VirusTotal: still scanning. Check again in a minute.")
                 else:
                     bad = vt["malicious"]
                     lines.append(f"🧪 VirusTotal: **{bad}** malicious and {vt['suspicious']} suspicious out of {vt['total']} security engines")

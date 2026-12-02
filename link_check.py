@@ -1,5 +1,5 @@
 # link_check.py - LIVE checks on a link: where it really goes, certificate, domain age, VirusTotal
-import base64, ipaddress, socket
+import base64, ipaddress, socket, time
 from datetime import datetime, timezone
 from urllib.parse import urlparse, urljoin
 import requests
@@ -64,22 +64,42 @@ def domain_age_days(host):
         pass
     return None
 
+def _vt_stats(stats):
+    return {"malicious": stats.get("malicious", 0), "suspicious": stats.get("suspicious", 0), "total": sum(stats.values())}
+
 def virustotal(url, key):
-    """Asks VirusTotal how many security engines flag this link."""
+    """Asks VirusTotal how many security engines flag this link.
+    A link VirusTotal has never seen is submitted, and we wait up to ~18 seconds for the scan to finish."""
     uid = base64.urlsafe_b64encode(url.encode()).decode().strip("=")
     head = {"x-apikey": key}
+    api = "https://www.virustotal.com/api/v3"
     try:
-        r = requests.get(f"https://www.virustotal.com/api/v3/urls/{uid}", headers=head, timeout=15)
-        if r.status_code == 404:        # never scanned before: send it for scanning
-            requests.post("https://www.virustotal.com/api/v3/urls", headers=head, data={"url": url}, timeout=15)
-            return {"submitted": True}
+        r = requests.get(f"{api}/urls/{uid}", headers=head, timeout=15)
         if r.status_code == 401:
             return {"error": "VirusTotal did not accept the key."}
         if r.status_code == 429:
             return {"error": "VirusTotal limit reached (free plan: 4 checks a minute). Wait a minute and try again."}
-        if r.status_code != 200:
+        if r.status_code == 200:
+            res = _vt_stats(r.json()["data"]["attributes"].get("last_analysis_stats", {}))
+            if res["total"] > 0:                       # an empty report means it was never really scanned
+                return res
+        elif r.status_code != 404:
             return {"error": f"VirusTotal error {r.status_code}"}
-        stats = r.json()["data"]["attributes"]["last_analysis_stats"]
-        return {"malicious": stats.get("malicious", 0), "suspicious": stats.get("suspicious", 0), "total": sum(stats.values())}
+
+        # never scanned: submit it, then wait for the result
+        p = requests.post(f"{api}/urls", headers=head, data={"url": url}, timeout=15)
+        if p.status_code == 429:
+            return {"error": "VirusTotal limit reached (free plan: 4 checks a minute). Wait a minute and try again."}
+        if p.status_code != 200:
+            return {"error": f"VirusTotal error {p.status_code}"}
+        aid = p.json()["data"]["id"]
+        for _ in range(6):
+            time.sleep(3)
+            a = requests.get(f"{api}/analyses/{aid}", headers=head, timeout=15)
+            if a.status_code == 200:
+                attrs = a.json()["data"]["attributes"]
+                if attrs.get("status") == "completed":
+                    return _vt_stats(attrs.get("stats", {}))
+        return {"submitted": True}                     # still scanning after the wait
     except Exception as e:
         return {"error": f"Could not reach VirusTotal ({type(e).__name__})"}

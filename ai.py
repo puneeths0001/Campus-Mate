@@ -2,14 +2,15 @@
 import base64, json, re, time, requests
 import streamlit as st
 
-# (model name, extra settings). "Low thinking" makes answers start much faster.
-MODELS = [
-    ("gemini-2.5-flash", {"thinkingConfig": {"thinkingBudget": 0}}),          # fast and steady, so it goes first
-    ("gemini-3.8-flash", {"thinkingConfig": {"thinkingLevel": "low"}}),       # newer, but often busy or slow
-    ("gemini-2.5-flash-lite", {}),
+# Models to try, best first. Google no longer gives the older 2.5 models to new accounts,
+# so these are the current ones. "low thinking" makes answers start faster.
+CANDIDATES = [
+    ("gemini-3.5-flash-lite", {"thinkingConfig": {"thinkingLevel": "low"}}),   # fastest and cheapest
+    ("gemini-3.8-flash", {"thinkingConfig": {"thinkingLevel": "low"}}),        # smarter, but often busier
+    ("gemini-3.5-flash", {"thinkingConfig": {"thinkingLevel": "low"}}),
+    ("gemini-3.6-flash", {"thinkingConfig": {"thinkingLevel": "low"}}),
 ]
-URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
-STREAM_URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse"
+BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 def get_key():
     """Key comes from secrets.toml, or from a box in the sidebar."""
@@ -19,6 +20,29 @@ def get_key():
         key = ""
     return key or st.sidebar.text_input("Gemini API key", type="password", key="gem_key")
 
+def _need_key():
+    key = get_key()
+    if not key:
+        raise RuntimeError("Add your Gemini API key (sidebar box or .streamlit/secrets.toml).")
+    return key
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _available(key):
+    """Asks Google which models this key can use. Returns a set of names, or an empty set if the question fails."""
+    try:
+        r = requests.get(BASE, headers={"x-goog-api-key": key}, params={"pageSize": 200}, timeout=10)
+        if r.status_code != 200:
+            return set()
+        return {m["name"].split("/")[-1] for m in r.json().get("models", [])
+                if "generateContent" in m.get("supportedGenerationMethods", [])}
+    except Exception:
+        return set()
+
+def _models(key):
+    have = _available(key)
+    chosen = [c for c in CANDIDATES if not have or c[0] in have]     # keep only models this key really has
+    return chosen or CANDIDATES
+
 def _body(contents, system, gen):
     body = {"contents": contents}
     if system:
@@ -27,28 +51,25 @@ def _body(contents, system, gen):
         body["generationConfig"] = gen
     return body
 
-def _need_key():
-    key = get_key()
-    if not key:
-        raise RuntimeError("Add your Gemini API key (sidebar box or .streamlit/secrets.toml).")
-    return key
+def _fail(errors):
+    return RuntimeError(" | ".join(errors[-3:]) or "Gemini did not answer.")
 
 def _call(contents, system=None):
     """Sends the conversation to Gemini and waits for the whole answer. Busy model (503): wait, retry, then try the next model."""
     key = _need_key()
-    error = ""
-    for model, gen in MODELS:
+    errors = []
+    for model, gen in _models(key):
         status, use_gen = None, True
         for attempt in range(2):
             try:
-                r = requests.post(URL.format(model), headers={"x-goog-api-key": key},
+                r = requests.post(f"{BASE}/{model}:generateContent", headers={"x-goog-api-key": key},
                                   json=_body(contents, system, gen if use_gen else None), timeout=40)
                 status = r.status_code
             except requests.Timeout:
-                error = f"{model}: no answer in time"
+                errors.append(f"{model}: no answer in time")
                 break                                # too slow: try the next model
             except requests.RequestException as e:
-                error = f"{model}: network problem ({type(e).__name__})"
+                errors.append(f"{model}: network problem ({type(e).__name__})")
                 time.sleep(1)
                 continue
             if status == 200:
@@ -57,39 +78,39 @@ def _call(contents, system=None):
                 except (KeyError, IndexError):
                     raise RuntimeError("Gemini gave no answer to that (it may have been blocked). Try rephrasing.")
                 return "".join(p.get("text", "") for p in parts if not p.get("thought"))
-            error = f"{model}: {status} {r.text[:200]}"
+            errors.append(f"{model}: {status} {r.text[:160]}")
             if status == 400 and gen and use_gen and "thinking" in r.text.lower():
                 use_gen = False                      # this model dislikes the thinking setting: retry without it
                 continue
             if status in (429, 500, 503):            # busy right now: wait a little and try again
                 time.sleep(1.5 * (attempt + 1))
                 continue
-            break                                    # 404 (unknown model name) etc: go to the next model
+            break                                    # 404 (model not available) etc: go to the next model
         if status in (400, 401, 403):                # bad request or bad key: another model will not fix it
-            raise RuntimeError(error)
-    raise RuntimeError(error or "Gemini did not answer.")
+            raise _fail(errors)
+    raise _fail(errors)
 
 def stream_gemini(contents, system=None, notify=None):
     """Like _call, but gives the answer in small pieces as Gemini writes it, so the first words appear quickly.
-    notify(text) is called with short progress messages such as 'Asking gemini-2.5-flash...'."""
+    notify(text) is called with short progress messages such as 'Asking gemini-3.5-flash-lite...'."""
     key = _need_key()
-    error = ""
+    errors = []
     say = notify or (lambda text: None)
-    for model, gen in MODELS:
+    for model, gen in _models(key):
         status, use_gen = None, True
         for attempt in range(2):
             say(f"Asking {model}..." if attempt == 0 else f"{model} is busy, trying again...")
             try:
-                r = requests.post(STREAM_URL.format(model), headers={"x-goog-api-key": key},
+                r = requests.post(f"{BASE}/{model}:streamGenerateContent?alt=sse", headers={"x-goog-api-key": key},
                                   json=_body(contents, system, gen if use_gen else None),
                                   timeout=(10, 30), stream=True)
                 status = r.status_code
             except requests.Timeout:
-                error = f"{model}: no answer in time"
+                errors.append(f"{model}: no answer in time")
                 say(f"{model} is too slow, switching model...")
                 break                                # waited long enough: try the next model
             except requests.RequestException as e:
-                error = f"{model}: network problem ({type(e).__name__})"
+                errors.append(f"{model}: network problem ({type(e).__name__})")
                 time.sleep(1)
                 continue
             if status == 200:
@@ -110,7 +131,7 @@ def stream_gemini(contents, system=None, notify=None):
                 if not got:
                     raise RuntimeError("Gemini gave no answer to that (it may have been blocked). Try rephrasing.")
                 return
-            error = f"{model}: {status} {r.text[:200]}"
+            errors.append(f"{model}: {status} {r.text[:160]}")
             if status == 400 and gen and use_gen and "thinking" in r.text.lower():
                 use_gen = False
                 continue
@@ -119,8 +140,8 @@ def stream_gemini(contents, system=None, notify=None):
                 continue
             break
         if status in (400, 401, 403):
-            raise RuntimeError(error)
-    raise RuntimeError(error or "Gemini did not answer.")
+            raise _fail(errors)
+    raise _fail(errors)
 
 def ask_gemini(prompt, audio=None, mime="audio/wav"):
     """One question in, one answer out (optionally with an audio clip)."""

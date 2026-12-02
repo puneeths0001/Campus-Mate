@@ -81,13 +81,17 @@ def update_live(role, lat, lon):
         return False
     return api("editMessageLiveLocation", chat_id=cid, message_id=mid, latitude=lat, longitude=lon)[0]
 
-def replies(role, n=5):
-    """Last few text messages the person sent to the bot (the parent's replies)."""
+def replies(role):
+    """Only NEW text messages from this person since the last check."""
     cid = chat_id(role)
     ok, updates = api("getUpdates")
     if not (ok and cid):
         return []
-    texts = [u["message"]["text"] for u in updates
-             if u.get("message", {}).get("chat", {}).get("id") == cid
-             and not u["message"].get("text", "/").startswith("/")]
-    return texts[-n:]
+    seen = _store().get(f"{role}_seen", 0)
+    new = [u for u in updates
+           if u["update_id"] > seen
+           and u.get("message", {}).get("chat", {}).get("id") == cid
+           and not u["message"].get("text", "/").startswith("/")]
+    if updates:
+        _store()[f"{role}_seen"] = max(u["update_id"] for u in updates)
+    return [u["message"]["text"] for u in new]

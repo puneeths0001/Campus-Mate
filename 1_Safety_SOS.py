@@ -1,4 +1,5 @@
 # pages/1_Safety_SOS.py - SOS alert and live location sent to the parent on Telegram
+import time
 import streamlit as st
 import pandas as pd
 from datetime import datetime
@@ -95,15 +96,28 @@ if voice and st.session_state.get("last_voice") != voice.size:
         st.error(f"Could not check the audio: {e}")
 
 st.divider()
-st.write("**Messages from your parent** (they reply to the bot in Telegram)")
-if "parent_msgs" not in st.session_state:
-    st.session_state.parent_msgs = []          # new messages stay on screen after each check
+st.write("**Chat with your parent** (they reply to the bot in Telegram)")
+if "thread" not in st.session_state:
+    st.session_state.thread = []               # each: {"who": "parent" or "me", "text", "ts"}
 if parent_ok and st.button("Check messages"):
     new = replies("parent")
-    st.session_state.parent_msgs += new
+    st.session_state.thread += [{"who": "parent", "text": t_, "ts": ts} for t_, ts in new]
     if not new:
         st.info("No new messages.")
-for text, ts in st.session_state.parent_msgs:
-    st.write(f"👨‍👩‍👧 {text}  ·  {datetime.fromtimestamp(ts, IST):%d %b %H:%M}")
+for m in st.session_state.thread:
+    who = "👨‍👩‍👧 Parent" if m["who"] == "parent" else "🧑‍🎓 You"
+    st.write(f"**{who}** · {datetime.fromtimestamp(m['ts'], IST):%d %b %H:%M}  \n{m['text']}")
+
+if parent_ok:
+    with st.form("reply_form", clear_on_submit=True):
+        msg = st.text_input("Reply to your parent", placeholder="Type a message...")
+        if st.form_submit_button("Send") and msg.strip():
+            ok, err = send_message("parent", f"🧑‍🎓 Student: {msg.strip()}")
+            if ok:
+                st.session_state.thread.append({"who": "me", "text": msg.strip(), "ts": time.time()})
+                st.rerun()
+            st.error(f"Could not send: {err}")
+else:
+    st.caption("Connect your parent's Telegram (Step 0) to chat.")
 
 st.caption("Limits: the page must be open with location allowed. Always-on listening in the background needs a mobile app (future scope).")

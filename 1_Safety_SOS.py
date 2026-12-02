@@ -5,6 +5,7 @@ from datetime import datetime
 from streamlit_geolocation import streamlit_geolocation
 from streamlit_autorefresh import st_autorefresh
 from theme import apply_theme
+from when_parse import IST
 from ai import ask_gemini, parse_json
 from notify import link_widget, send_message, send_location, update_live, replies
 
@@ -102,7 +103,7 @@ if parent_ok and st.button("Check messages"):
     st.session_state.parent_msgs += new
     if not new:
         st.info("No new messages.")
-for m in st.session_state.parent_msgs:
-    st.write("👨‍👩‍👧 " + m)
+for text, ts in st.session_state.parent_msgs:
+    st.write(f"👨‍👩‍👧 {text}  ·  {datetime.fromtimestamp(ts, IST):%d %b %H:%M}")
 
 st.caption("Limits: the page must be open with location allowed. Always-on listening in the background needs a mobile app (future scope).")

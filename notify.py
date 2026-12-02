@@ -1,4 +1,5 @@
 # notify.py - talks to a Telegram bot (free) so the student and parent can exchange messages
+import time
 import requests
 import streamlit as st
 
@@ -81,17 +82,20 @@ def update_live(role, lat, lon):
         return False
     return api("editMessageLiveLocation", chat_id=cid, message_id=mid, latitude=lat, longitude=lon)[0]
 
-def replies(role):
-    """Only NEW text messages from this person since the last check."""
+def replies(role, max_age=3600):
+    """NEW text messages from this person since the last check, as (text, unix_time).
+    Messages older than max_age seconds (default 1 hour) are ignored, so old chat never comes back."""
     cid = chat_id(role)
     ok, updates = api("getUpdates")
     if not (ok and cid):
         return []
     seen = _store().get(f"{role}_seen", 0)
-    new = [u for u in updates
+    cutoff = time.time() - max_age
+    new = [(u["message"]["text"], u["message"].get("date", 0)) for u in updates
            if u["update_id"] > seen
            and u.get("message", {}).get("chat", {}).get("id") == cid
-           and not u["message"].get("text", "/").startswith("/")]
+           and not u["message"].get("text", "/").startswith("/")
+           and u["message"].get("date", 0) >= cutoff]
     if updates:
         _store()[f"{role}_seen"] = max(u["update_id"] for u in updates)
-    return [u["message"]["text"] for u in new]
+    return new

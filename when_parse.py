@@ -1,10 +1,20 @@
 # when_parse.py - reads a typed date and time, and shows them nicely (no AI needed)
 import re
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta, timezone
+
+# Servers (Streamlit Cloud) run on UTC. Students are on Indian time, so every 'now' in the app comes from here.
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def now_ist():
+    return datetime.now(IST).replace(tzinfo=None)
+
+def today_ist():
+    return now_ist().date()
+
 
 def parse_date(text, today=None):
     """Understands 25/11, 25-11, 25.11, 25/11/26, 25/11/2026, 'today', 'tomorrow'. Returns a date or None."""
-    today = today or date.today()
+    today = today or today_ist()
     s = text.strip().lower()
     if s == "today":
         return today
@@ -54,14 +64,14 @@ def initial_sent(due, now=None):
     """A new item that is already inside a stage does not need that stage's alert again (it gets a 'saved' message)."""
     if due is None:
         return set()
-    hrs = (due - (now or datetime.now())).total_seconds() / 3600
+    hrs = (due - (now or now_ist())).total_seconds() / 3600
     return {key for key, limit, _ in STAGES if hrs <= limit}
 
 def next_alert(due, sent, now=None):
     """Returns (stages to mark as sent, message title) for the most urgent stage reached and not yet sent, or None."""
     if due is None:
         return None
-    hrs = (due - (now or datetime.now())).total_seconds() / 3600
+    hrs = (due - (now or now_ist())).total_seconds() / 3600
     reached = [s for s in STAGES if hrs <= s[1]]
     if not reached:
         return None

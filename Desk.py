@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 from datetime import date, datetime
 from theme import apply_theme
-from when_parse import fmt
+from when_parse import fmt, today_ist, now_ist
 
 st.set_page_config(page_title="Desk | Campus Mate", page_icon="🎓", layout="wide")
 apply_theme()
@@ -83,7 +83,8 @@ document.querySelectorAll('.tilt').forEach(card => {     // every glass card til
 # Real numbers if the student already used the Expenses or Reminders page in this visit, otherwise sample values
 df = st.session_state.get("expenses")
 if df is not None and not df.empty:
-    month = df[pd.to_datetime(df["Date"]).dt.month == date.today().month]
+    dt, t = pd.to_datetime(df["Date"]), today_ist()
+    month = df[(dt.dt.month == t.month) & (dt.dt.year == t.year)]
     spent, spent_label = f"₹{month['Amount'].sum():,.0f}", "Spent this month"
 else:
     spent, spent_label = "₹3,450", "Expenses this month (sample)"

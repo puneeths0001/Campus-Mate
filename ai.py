@@ -18,7 +18,12 @@ def get_key():
         key = st.secrets["GEMINI_API_KEY"]
     except Exception:
         key = ""
-    return key or st.sidebar.text_input("Gemini API key", type="password", key="gem_key")
+    if key:
+        return key
+    try:
+        return st.sidebar.text_input("Gemini API key", type="password", key="gem_key")
+    except Exception:                      # the box was already drawn in this run (duplicate widget)
+        return st.session_state.get("gem_key", "")
 
 def _need_key():
     key = get_key()
@@ -143,14 +148,16 @@ def stream_gemini(contents, system=None, notify=None):
             raise _fail(errors)
     raise _fail(errors)
 
-def ask_gemini(prompt, audio=None, mime="audio/wav"):
-    """One question in, one answer out (optionally with an audio clip)."""
+def ask_gemini(prompt, audio=None, mime="audio/wav", files=None):
+    """One question in, one answer out (optionally with an audio clip and/or files: [(bytes, mime)] such as a receipt photo)."""
     parts = [{"text": prompt}]
     if audio:   # audio is sent as base64 text so Gemini can listen to it
         parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(audio).decode()}})
+    for data, fmime in files or []:
+        parts.append({"inline_data": {"mime_type": fmime, "data": base64.b64encode(data).decode()}})
     return _call([{"role": "user", "parts": parts}])
 
-def _chat_contents(messages):
+def _chat_contents(messages, docs=None):
     """messages: [{'role': 'user'|'assistant', 'sent': text, 'imgs': [(bytes, mime)]}]. Photos go only with the latest user message."""
     messages = messages[-16:]                       # remember the last 16 messages
     last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
@@ -162,14 +169,16 @@ def _chat_contents(messages):
                 parts.append({"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}})
             else:
                 parts[0]["text"] += " (a photo was attached here)"
+        if i == last_user and docs:                 # notes PDF: attached to the latest question every time
+            parts = [{"inline_data": {"mime_type": mime, "data": base64.b64encode(data).decode()}} for data, mime in docs] + parts
         contents.append({"role": "user" if m["role"] == "user" else "model", "parts": parts})
     return contents
 
-def chat_gemini(messages, system):
-    return _call(_chat_contents(messages), system)
+def chat_gemini(messages, system, docs=None):
+    return _call(_chat_contents(messages, docs), system)
 
-def chat_stream(messages, system, notify=None):
-    return stream_gemini(_chat_contents(messages), system, notify)
+def chat_stream(messages, system, notify=None, docs=None):
+    return stream_gemini(_chat_contents(messages, docs), system, notify)
 
 def strip_fences(text):
     return re.sub(r"^```[a-zA-Z]*\n?|```$", "", text.strip(), flags=re.M).strip()

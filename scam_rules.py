@@ -30,6 +30,19 @@ TEXT_RULES = [  # (pattern, points, reason)
      "Threatens account blocking to make you click."),
     (r"work from home.*earn|earn\s*(rs\.?|₹)?\s*\d+.*(per|a|/) ?(day|hour|week)|part[- ]?time.*(earn|income)", 15,
      "Promises easy high earnings."),
+    (r"(?:\$|usd|rs\.?|₹|inr|£|€)\s*\d[\d,]*(?:\s*(?:-|–|—|to)\s*(?:\$|usd|rs\.?|₹|inr|£|€)?\s*\d[\d,]*)?"
+     r"\s*(?:/|per\s|a\s|each\s)\s*(?:day|hour|hr|week|daily)", 30,
+     "Promises very high pay per day or hour. Real part-time jobs and internships do not pay like this."),
+    (r"(reviewed|viewed|saw|found|came across|noticed) your (profile|resume|cv|linkedin)|your (profile|resume|cv) (caught|impressed|was shortlisted)|"
+     r"you (have been|were) (selected|shortlisted|chosen)", 15,
+     "Unexpected message saying they found your profile. Scammers send this to many people."),
+    (r"(remote|work from home|\bwfh\b|online job).*(part[- ]?time|flexible|any ?time|your own (time|hours))|"
+     r"(part[- ]?time|flexible (hours|timing|schedule)).*(remote|work from home|\bwfh\b)", 12,
+     "Easy remote job with flexible hours, a common scam pitch."),
+    (r"no experience (needed|required|necessary)|no (skills|qualification|degree) (needed|required)|anyone can (apply|join|earn)", 15,
+     "Says no experience or skills are needed."),
+    (r"(daily|weekly) (pay|payment|salary|payout)|paid (daily|weekly|instantly)|get paid (daily|instantly|today)", 12,
+     "Promises instant or daily payment."),
     (r"whatsapp|telegram", 8, "Pushes you to chat on WhatsApp or Telegram."),
     (r"\b(gpay|google pay|phonepe|paytm|upi)\b", 8, "Asks for payment through a UPI or wallet app."),
     (r"click (on )?(the )?(link|here|below)|tap (the )?link", 8, "Pushes you to click a link."),

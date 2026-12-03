@@ -6,7 +6,7 @@ from datetime import datetime
 from streamlit_autorefresh import st_autorefresh
 from theme import apply_theme
 from ai import ask_gemini, parse_json
-from notify import link_widget, send_message, send_location, update_live, parent_messages
+from notify import link_widget, send_message, send_location, update_live, parent_messages, clear_updates
 from geo import watch_location
 from when_parse import now_ist, IST
 
@@ -146,19 +146,23 @@ def chat_panel():
         else:
             st.error(f"Could not send: {res}")
 
-    q1, q2, q3, _ = st.columns([1, 1, 1, 2])
+    q1, q2, q3, q4 = st.columns([1, 1, 1, 1])
     if q1.button("✅ I'm safe", key="q_safe"):
         send("I'm safe.")
     if q2.button("🚶 On my way", key="q_way"):
         send("I'm on my way.")
     if q3.button("📞 Call me", key="q_call"):
         send("Please call me when you can.")
+    if q4.button("🧹 Clear chat", key="q_clear", help="Removes the old messages from this screen"):
+        ss.thread = []
+        ss.cleared_at = time.time()                      # hide everything older than now
+        clear_updates()                                  # and stop Telegram from returning the old messages after a refresh
     with st.form("to_parent", clear_on_submit=True):
         msg = st.text_input("Type a message", placeholder="e.g. I reached the hostel safely", label_visibility="collapsed")
         if st.form_submit_button("Send to parent") and msg.strip():
             send(msg.strip())
 
-    items = [(t, "me", x) for t, x in ss.thread] + [(t, "parent", x) for t, x in parent_messages("parent")]
+    items = [(t, "me", x) for t, x in ss.thread] + [(t, "parent", x) for t, x in parent_messages("parent") if t > ss.get("cleared_at", 0)]
     with thread_box:
         if not items:
             st.caption("No messages yet. Your parent replies to the bot in Telegram and it shows up here.")

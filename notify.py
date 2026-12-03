@@ -104,3 +104,12 @@ def parent_messages(role, n=30):
            if u.get("message", {}).get("chat", {}).get("id") == cid
            and not u["message"].get("text", "/").startswith("/")]
     return out[-n:]
+
+def clear_updates():
+    """Tells Telegram we have read everything so far, so the old messages are not returned again (even after a refresh)."""
+    for _ in range(10):                                   # Telegram hands over at most 100 at a time
+        ok, updates = api("getUpdates")
+        if not (ok and updates):
+            return ok
+        api("getUpdates", offset=updates[-1]["update_id"] + 1, limit=1)
+    return True

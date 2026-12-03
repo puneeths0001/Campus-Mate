@@ -1,5 +1,4 @@
 # notify.py - talks to a Telegram bot (free) so the student and parent can exchange messages
-import time
 import requests
 import streamlit as st
 
@@ -65,13 +64,14 @@ def send_message(role, text):
     cid = chat_id(role)
     return api("sendMessage", chat_id=cid, text=text) if cid else (False, f"{role} is not connected yet")
 
-def send_location(role, lat, lon):
-    """Sends a LIVE location pin (stays on the map for 4 hours) and remembers it so we can move it."""
+def send_location(role, lat, lon, track=True):
+    """Sends a LIVE location pin (stays on the map for 4 hours). track=True remembers it so update_live can move it.
+    An SOS pin uses track=False so it never gets replaced by the 5-minute updates."""
     cid = chat_id(role)
     if not cid:
         return False, f"{role} is not connected yet"
     ok, res = api("sendLocation", chat_id=cid, latitude=lat, longitude=lon, live_period=14400)
-    if ok:
+    if ok and track:
         _store()["live_msg"] = res["message_id"]
     return ok, res
 
@@ -80,22 +80,27 @@ def update_live(role, lat, lon):
     mid, cid = _store().get("live_msg"), chat_id(role)
     if not (mid and cid):
         return False
-    return api("editMessageLiveLocation", chat_id=cid, message_id=mid, latitude=lat, longitude=lon)[0]
+    ok, res = api("editMessageLiveLocation", chat_id=cid, message_id=mid, latitude=lat, longitude=lon)
+    return ok or "not modified" in str(res).lower()      # same spot as before is fine, not a failure
 
-def replies(role, max_age=3600):
-    """NEW text messages from this person since the last check, as (text, unix_time).
-    Messages older than max_age seconds (default 1 hour) are ignored, so old chat never comes back."""
+def replies(role, n=5):
+    """Last few text messages the person sent to the bot (the parent's replies)."""
     cid = chat_id(role)
     ok, updates = api("getUpdates")
     if not (ok and cid):
         return []
-    seen = _store().get(f"{role}_seen", 0)
-    cutoff = time.time() - max_age
-    new = [(u["message"]["text"], u["message"].get("date", 0)) for u in updates
-           if u["update_id"] > seen
-           and u.get("message", {}).get("chat", {}).get("id") == cid
-           and not u["message"].get("text", "/").startswith("/")
-           and u["message"].get("date", 0) >= cutoff]
-    if updates:
-        _store()[f"{role}_seen"] = max(u["update_id"] for u in updates)
-    return new
+    texts = [u["message"]["text"] for u in updates
+             if u.get("message", {}).get("chat", {}).get("id") == cid
+             and not u["message"].get("text", "/").startswith("/")]
+    return texts[-n:]
+
+def parent_messages(role, n=30):
+    """Text messages the person sent to the bot, with their time: [(unix_time, text)]."""
+    cid = chat_id(role)
+    ok, updates = api("getUpdates")
+    if not (ok and cid):
+        return []
+    out = [(u["message"]["date"], u["message"]["text"]) for u in updates
+           if u.get("message", {}).get("chat", {}).get("id") == cid
+           and not u["message"].get("text", "/").startswith("/")]
+    return out[-n:]
